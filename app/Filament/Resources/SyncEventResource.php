@@ -9,6 +9,7 @@ use Filament\Resources\Resource;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 
 class SyncEventResource extends Resource
 {
@@ -25,7 +26,7 @@ class SyncEventResource extends Resource
     public static function table(Table $table): Table
     {
         return $table
-            ->modifyQueryUsing(fn ($q) => $q->with('channel', 'variant'))
+            ->modifyQueryUsing(fn (Builder $query) => $query->with('channel', 'variant'))
             ->columns([
                 TextColumn::make('kind')->badge()->color(fn (string $state) => self::COLORS[$state] ?? 'gray'),
                 TextColumn::make('channel.name')->placeholder('-'),

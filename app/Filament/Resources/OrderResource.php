@@ -11,6 +11,7 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 
 class OrderResource extends Resource
 {
@@ -32,7 +33,7 @@ class OrderResource extends Resource
     public static function table(Table $table): Table
     {
         return $table
-            ->modifyQueryUsing(fn ($q) => $q->with('channel')->withSum('lines', 'quantity'))
+            ->modifyQueryUsing(fn (Builder $query) => $query->with('channel')->withSum('lines', 'quantity'))
             ->columns([
                 TextColumn::make('channel.name')->badge()->color(fn (ChannelOrder $o) => ['shopify' => 'success', 'tiktok' => 'gray', 'amazon' => 'warning'][$o->channel->code] ?? 'gray'),
                 TextColumn::make('external_id')->label('Order')->searchable()->fontFamily('mono'),

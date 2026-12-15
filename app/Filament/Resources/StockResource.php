@@ -12,6 +12,7 @@ use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 
 class StockResource extends Resource
 {
@@ -33,7 +34,7 @@ class StockResource extends Resource
             });
 
         return $table
-            ->modifyQueryUsing(fn ($q) => $q->with('variant.product', 'variant.listings.channel'))
+            ->modifyQueryUsing(fn (Builder $query) => $query->with('variant.product', 'variant.listings.channel'))
             ->columns([
                 TextColumn::make('variant.sku')->label('SKU')->searchable()->sortable()->fontFamily('mono'),
                 TextColumn::make('variant.product.title')->label('Product')->limit(28),

@@ -31,7 +31,7 @@ class DatabaseSeeder extends Seeder
 
     public function run(): void
     {
-        User::firstOrCreate(['email' => 'admin@sync.local.test'], ['name' => 'Ops admin', 'password' => bcrypt(config('app.demo_admin_password'))]);
+        User::firstOrCreate(['email' => 'admin@sync.local.test'], ['name' => 'Ops admin', 'password' => bcrypt(config('app.demo_admin_password')), 'is_admin' => true]);
 
         $channels = collect([
             ['code' => 'shopify', 'name' => 'Shopify', 'buffer' => 0, 'allocation_pct' => 100, 'conflict_rule' => 'ledger_wins'],
