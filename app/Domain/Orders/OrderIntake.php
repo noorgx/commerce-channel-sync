@@ -22,10 +22,17 @@ final class OrderIntake
         $channel = Channel::where('code', $data->channel)->firstOrFail();
 
         DB::transaction(function () use ($channel, $data) {
-            $order = ChannelOrder::where('channel_id', $channel->id)->where('external_id', $data->externalId)->lockForUpdate()->first();
+            // Insert first, then lock the row that now exists. Locking a row that does not exist yet (SELECT ... FOR
+            // UPDATE) takes an InnoDB gap lock, and two concurrent inserts into the same gap deadlock each other.
+            $created = DB::table('channel_orders')->insertOrIgnore([
+                'channel_id' => $channel->id, 'external_id' => $data->externalId, 'state' => OrderState::Reserved->value,
+                'channel_status' => $data->channelStatus, 'placed_at' => $data->updatedAt, 'channel_updated_at' => $data->updatedAt,
+                'created_at' => now(), 'updated_at' => now(),
+            ]) === 1;
+            $order = ChannelOrder::where('channel_id', $channel->id)->where('external_id', $data->externalId)->lockForUpdate()->firstOrFail();
 
-            if ($order === null) {
-                $this->create($channel, $data);
+            if ($created) {
+                $this->create($channel, $order, $data);
 
                 return;
             }
@@ -52,20 +59,19 @@ final class OrderIntake
             }
             $order->state = $data->state->value;
             $order->save();
-        });
+        }, attempts: 3);   // a deadlock is retried as a whole
     }
 
-    private function create(Channel $channel, ChannelOrderData $data): void
+    private function create(Channel $channel, ChannelOrder $order, ChannelOrderData $data): void
     {
-        $order = ChannelOrder::create([
-            'channel_id' => $channel->id, 'external_id' => $data->externalId, 'state' => OrderState::Reserved->value,
-            'channel_status' => $data->channelStatus, 'placed_at' => $data->updatedAt, 'channel_updated_at' => $data->updatedAt,
-        ]);
         $ref = "{$data->channel}:{$data->externalId}";
         $variants = Variant::whereIn('sku', array_map(fn ($l) => $l->sku, $data->lines))->pluck('id', 'sku');
         $short = false;
 
-        foreach ($data->lines as $line) {
+        // Stock rows are locked in variant id order, so two multi-line orders never wait on each other in a circle.
+        $lines = $data->lines;
+        usort($lines, fn ($a, $b) => ($variants[$a->sku] ?? PHP_INT_MAX) <=> ($variants[$b->sku] ?? PHP_INT_MAX));
+        foreach ($lines as $line) {
             $variantId = $variants[$line->sku] ?? null;
             $reserved = 0;
             if ($variantId === null) {
