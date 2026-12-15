@@ -38,13 +38,20 @@ final class PushScheduler
     /**
      * Make listings owe a push even when stock has not changed (a channel edit to undo, a first connection),
      * and skip the "channel already right" shortcut. Null: every listing.
+     *
+     * The stock version is bumped, so the listing owes a real version. Inventing one above the stock version (as an
+     * earlier version did) let the next real change land on the same number and look already pushed.
      */
     public function force(?int $listingId = null): void
     {
-        $sql = 'update channel_listings l join stock_levels s on s.variant_id = l.variant_id
-            set l.dirty_version = greatest(l.dirty_version, s.version, 1), l.last_pushed_qty = null,
-                l.pushed_version = least(l.pushed_version, greatest(l.dirty_version, s.version, 1) - 1)';
-        $listingId === null ? DB::update($sql) : DB::update($sql.' where l.id = ?', [$listingId]);
+        DB::transaction(function () use ($listingId) {
+            $scope = $listingId === null ? '' : ' where l.id = ?';
+            $args = $listingId === null ? [] : [$listingId];
+            DB::update('update stock_levels s join (select distinct l.variant_id from channel_listings l'.$scope.') v
+                on v.variant_id = s.variant_id set s.version = s.version + 1', $args);
+            DB::update('update channel_listings l join stock_levels s on s.variant_id = l.variant_id
+                set l.dirty_version = s.version, l.last_pushed_qty = null'.$scope, $args);
+        });
         $listingId === null ? $this->owed(100000) : PushStock::dispatch($listingId);
     }
 }

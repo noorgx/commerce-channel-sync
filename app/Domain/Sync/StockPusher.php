@@ -29,11 +29,10 @@ final class StockPusher
             return;
         }
         $level = StockLevel::findOrFail($listing->variant_id);
-        // The version this push settles: the stock version, or the dirty version a forced push set above it (a SKU
-        // whose stock never changed has version 0). A change during the push raises dirty_version past it again.
-        $version = max($level->version, $listing->dirty_version);
+        // The version this push settles. A change during the push raises dirty_version past it again.
+        $version = (int) $level->version;
         // Lag is measured only for a real stock change after an earlier push. A forced push (resync, channel edit to undo)
-        // clears last_pushed_qty and lowers pushed_version on purpose, so it is not counted.
+        // clears last_pushed_qty, so it is not counted.
         $stockDriven = $listing->last_pushed_qty !== null && $level->version > $listing->pushed_version;
         $pending = $listing->pending_channel_delta;          // channel order changes this push accounts for
         $quantity = Allocation::published($level->available(), $listing->channel->buffer, $listing->channel->allocation_pct);

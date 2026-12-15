@@ -3,6 +3,7 @@
 use App\Domain\Channels\ChannelGateway;
 use App\Domain\Channels\GatewayRegistry;
 use App\Domain\Channels\PushResult;
+use App\Domain\Inventory\StockLedger;
 use App\Domain\Sync\Metrics;
 use App\Domain\Sync\PushScheduler;
 use App\Domain\Sync\StockPusher;
@@ -133,6 +134,20 @@ it('a forced push of a SKU whose stock never changed (version 0) settles, instea
 
     $l = $this->listing->fresh();
     expect($l->pushed_version)->toBeGreaterThanOrEqual($l->dirty_version);
+});
+
+it('a stock change after a forced push of a version-0 SKU is still owed to the channel', function () {
+    // Found by running e2e after the load script: a forced push invented version 1 for a SKU at version 0, so the
+    // first real change (to version 1) looked already pushed and the channel kept the old number.
+    StockLevel::where('variant_id', $this->variant->id)->update(['version' => 0]);
+    $this->listing->update(['dirty_version' => 0, 'pushed_version' => 0]);
+    app(PushScheduler::class)->force($this->listing->id);
+    app(StockPusher::class)->push($this->listing->id);
+
+    app(StockLedger::class)->reserve($this->variant->id, 2, 'test:order');
+
+    $l = $this->listing->fresh();
+    expect($l->dirty_version)->toBeGreaterThan($l->pushed_version);
 });
 
 it('records propagation lag only for pushes caused by a stock change, not for forced resyncs', function () {

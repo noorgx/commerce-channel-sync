@@ -15,3 +15,8 @@ pending delta.
 
 ## Consequences
 - Found by the end-to-end run, fixed test-first (`StockPusherTest`), confirmed on compose.
+- Same family, found later by running e2e right after the load script: a forced push (resync, edit to undo) used to
+  invent a listing version one above the stock version for a SKU that had never changed (version 0). The next real
+  change reached that same number, looked already pushed, and the channel kept the old quantity for good. Now
+  `force()` bumps the stock version itself, so listing versions are always real stock versions. Test-first in
+  `StockPusherTest`.
