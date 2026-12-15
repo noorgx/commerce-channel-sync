@@ -30,3 +30,8 @@ it('renders every admin page with data in it', function (string $path) {
 
     $this->actingAs(User::where('is_admin', true)->firstOrFail())->get(str_replace('{channel}', (string) $channel->id, $path))->assertOk();
 })->with(['/admin', '/admin/channels', '/admin/channels/{channel}/edit', '/admin/stocks', '/admin/orders', '/admin/sync-events', '/admin/failed-jobs']);
+
+it('opens Horizon to admins only', function () {
+    $this->actingAs(User::factory()->create(['is_admin' => true]))->get('/horizon/dashboard')->assertOk();
+    $this->actingAs(User::factory()->create())->get('/horizon/dashboard')->assertForbidden();
+});
