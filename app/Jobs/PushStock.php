@@ -50,6 +50,7 @@ final class PushStock implements ShouldBeUniqueUntilProcessing, ShouldQueue
         try {
             $pusher->push($this->listingId);
         } catch (Throttled $e) {
+            \App\Domain\Sync\Metrics::count('sync_throttled_total', ['channel' => $e->channel]);
             $this->release((int) ceil($e->retryAfterMs / 1000) + random_int(0, 1));   // jitter spreads the retries
         }
     }

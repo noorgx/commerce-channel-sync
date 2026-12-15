@@ -20,8 +20,9 @@ return [
         'app_secret' => env('TIKTOK_APP_SECRET', 'local_app_secret'),
         'access_token' => env('TIKTOK_ACCESS_TOKEN', 'TTP_local_only'),
         'shop_cipher' => env('TIKTOK_SHOP_CIPHER', 'GCP_local_cipher'),
-        // TikTok does not publish a per-API QPS in the pages we could read: 10/s is our cap, set per app in production.
-        'qps' => (int) env('TIKTOK_QPS', 10),
+        // TikTok does not publish a per-API QPS in the pages we could read. The simulator enforces 10/s; we run at 9/s:
+        // 10% under the limit, so clock skew between our bucket and theirs does not cost refused calls.
+        'qps' => (int) env('TIKTOK_QPS', 9),
         'throttle_codes' => array_map('intval', explode(',', env('TIKTOK_THROTTLE_CODES', '36009004'))),
     ],
 

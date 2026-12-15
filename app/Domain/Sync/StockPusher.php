@@ -10,7 +10,6 @@ use App\Models\ChannelListing;
 use App\Models\StockLevel;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Redis;
 
 /**
  * Sends one listing its current sellable quantity. Reads the ledger at run time (so a queued job always sends the
@@ -42,6 +41,7 @@ final class StockPusher
 
         $gateway = $this->gateways->for($listing->channel->code);
         $result = $gateway->setQuantity($listing, $quantity, self::key($listing, $version));
+        Metrics::count('sync_pushes_total', ['channel' => $listing->channel->code, 'outcome' => strtolower($result->outcome->name)]);
 
         if ($result->outcome === PushOutcome::Stale) {
             $result = $this->retryAgainstCurrent($listing, $result, $quantity, $version);
@@ -68,7 +68,7 @@ final class StockPusher
     private function retryAgainstCurrent(ChannelListing $listing, PushResult $stale, int $quantity, int $version): PushResult
     {
         Log::info('sync.cas_retry', ['listing' => $listing->id, 'channel' => $stale->channelQuantity, 'expected' => $listing->expectedChannelQty()]);
-        Redis::incr('metrics:cas_retry:'.$listing->channel->code);
+        Metrics::count('sync_cas_retries_total', ['channel' => $listing->channel->code]);
         $listing->update(['last_known_channel_qty' => $stale->channelQuantity, 'pending_channel_delta' => 0]);
         $fresh = $listing->fresh();
 
@@ -88,6 +88,10 @@ final class StockPusher
     /** $accounted: the pending channel delta read before the push; orders that arrived during it stay pending. */
     private function markPushed(ChannelListing $listing, int $version, int $quantity, int $accounted): void
     {
+        $changedAt = StockLevel::where('variant_id', $listing->variant_id)->value('updated_at');
+        if ($changedAt !== null) {
+            Metrics::lag($listing->channel->code, max(0, now()->diffInMilliseconds($changedAt, true) / 1000));
+        }
         DB::update('update channel_listings set last_pushed_qty = ?, last_known_channel_qty = ?, last_pushed_at = now(),
             pending_channel_delta = pending_channel_delta - ?, pushed_version = greatest(pushed_version, ?) where id = ?',
             [$quantity, $quantity, $accounted, $version, $listing->id]);

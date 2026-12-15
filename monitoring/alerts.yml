@@ -1,0 +1,21 @@
+groups:
+  - name: channel-sync
+    rules:
+      - alert: ChannelsBehind
+        expr: sum(sync_pushes_owed) > 0
+        for: 10m
+        annotations: { summary: 'A channel has not caught up with the warehouse for 10 minutes' }
+      - alert: PropagationSlow
+        expr: histogram_quantile(0.95, sum by (le, channel) (rate(sync_propagation_seconds_bucket[10m]))) > 60
+        for: 10m
+        annotations: { summary: 'p95 time for a stock change to reach {{ $labels.channel }} is over 60 s' }
+      - alert: Oversold
+        expr: increase(sync_oversold_orders[15m]) > 0
+        annotations: { summary: 'An order asked for more than was in stock' }
+      - alert: DeadLetters
+        expr: sync_dead_letters > 0
+        annotations: { summary: 'Jobs used up their retries: see Dead letters in the admin' }
+      - alert: WebhooksBacklog
+        expr: sync_inbox_waiting > 500
+        for: 5m
+        annotations: { summary: 'More than 500 webhook deliveries waiting' }

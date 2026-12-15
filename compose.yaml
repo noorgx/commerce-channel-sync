@@ -1,4 +1,4 @@
-# Local stack: app (Octane), Horizon workers, scheduler, MySQL, Valkey, the channel simulator, Prometheus, Grafana.
+# Local stack: app (Octane), Horizon workers, scheduler, MySQL, Valkey, the channel simulator, Prometheus, Grafana (:3007).
 #   docker compose up -d --build --wait && docker compose exec app php artisan migrate --seed --force
 # Tests: docker compose up -d --wait mysql valkey && scripts/test.sh
 name: channel-sync
@@ -72,6 +72,20 @@ services:
     healthcheck:
       test: ['CMD', 'valkey-cli', 'ping']
       interval: 3s
+
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    volumes: [./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro, ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro]
+    ports: ['9091:9090']
+
+  grafana:
+    image: grafana/grafana:13.4.0
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: 'true'
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-grafana-local-only}
+    volumes: [./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro, ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro]
+    ports: ['3007:3000']   # 3000 is often taken locally
 
 volumes:
   mysql: {}
