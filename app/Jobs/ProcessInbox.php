@@ -29,7 +29,7 @@ final class ProcessInbox implements ShouldQueue
             return;
         }
         try {
-            $router->route($row->topic, json_decode($row->payload, true, flags: JSON_THROW_ON_ERROR));
+            $done = $router->route($row->topic, json_decode($row->payload, true, flags: JSON_THROW_ON_ERROR));
         } catch (Throttled $e) {
             $this->release((int) ceil($e->retryAfterMs / 1000) + 1);   // e.g. TikTok order detail fetch hit the QPS cap
 
@@ -38,7 +38,9 @@ final class ProcessInbox implements ShouldQueue
             DB::table('inbox')->where('id', $this->inboxId)->update(['error' => mb_substr($e->getMessage(), 0, 250)]);
             throw $e;
         }
-        DB::table('inbox')->where('id', $this->inboxId)->update(['processed_at' => now(), 'error' => null]);
+        if ($done) {
+            DB::table('inbox')->where('id', $this->inboxId)->update(['processed_at' => now(), 'error' => null]);
+        }
     }
 
     /** @return list<int> */

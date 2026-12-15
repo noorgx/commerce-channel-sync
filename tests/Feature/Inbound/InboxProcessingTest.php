@@ -40,9 +40,11 @@ it('fetches the TikTok order detail for an order status webhook, then applies it
     $id = inbox('tiktok', 'tiktok:1', ['type' => 1, 'data' => ['order_id' => '576486316948490001', 'order_status' => 'AWAITING_SHIPMENT']]);
 
     (new ProcessInbox($id))->handle(app(App\Domain\Inbound\InboxRouter::class));
+    (new App\Jobs\FetchTiktokOrders)->handle(app(App\Domain\Channels\TiktokGateway::class), app(App\Domain\Orders\OrderIntake::class));
 
     expect(StockLevel::find($this->mug->id)->reserved)->toBe(3)
-        ->and(ChannelOrder::first()->channel_status)->toBe('AWAITING_SHIPMENT');
+        ->and(ChannelOrder::first()->channel_status)->toBe('AWAITING_SHIPMENT')
+        ->and(DB::table('inbox')->where('id', $id)->value('processed_at'))->not->toBeNull();
     Http::assertSent(fn ($r) => str_contains($r->url(), '/order/202507/orders?') && str_contains($r->url(), 'ids=576486316948490001'));
 });
 
