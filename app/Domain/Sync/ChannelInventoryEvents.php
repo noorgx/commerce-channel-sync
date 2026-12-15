@@ -3,6 +3,7 @@
 namespace App\Domain\Sync;
 
 use App\Domain\Inventory\StockLedger;
+use App\Jobs\VerifyChannelLevel;
 use App\Models\Channel;
 use App\Models\ChannelListing;
 use App\Models\StockLevel;
@@ -32,7 +33,9 @@ final class ChannelInventoryEvents
         if ($listing === null) {
             return;
         }
-        $delta = collect($data['change_detail'] ?? [])->where('trigger_source', 'manual_adjustment')->sum('available_quantity_delta');
+        /** @var list<array{trigger_source?: string, available_quantity_delta?: int}> $changes */
+        $changes = $data['change_detail'] ?? [];
+        $delta = (int) collect($changes)->where('trigger_source', 'manual_adjustment')->sum('available_quantity_delta');
         if ($delta === 0) {
             return;
         }
@@ -52,7 +55,7 @@ final class ChannelInventoryEvents
             return;                                          // our own push, or an order we already expect
         }
         // A snapshot that may be older than our last push: verify the live value once things settle.
-        \App\Jobs\VerifyChannelLevel::dispatch($listing->id)->delay(\App\Jobs\VerifyChannelLevel::SETTLE_SECONDS);
+        VerifyChannelLevel::dispatch($listing->id)->delay(VerifyChannelLevel::SETTLE_SECONDS);
     }
 
     private function channelEdit(ChannelListing $listing, int $delta): void

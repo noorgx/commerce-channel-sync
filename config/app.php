@@ -13,7 +13,10 @@ return [
     |
     */
 
-    'name' => env('APP_NAME', 'Laravel'),
+    'name' => env('APP_NAME', 'Channel Sync'),
+
+    // Local demo admin (seeder only). Production users are created by hand.
+    'demo_admin_password' => env('ADMIN_PASSWORD', 'admin-local-only'),
 
     /*
     |--------------------------------------------------------------------------

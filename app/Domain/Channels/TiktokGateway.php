@@ -29,6 +29,7 @@ final class TiktokGateway implements ChannelGateway
             'sku_warehouse_stock_update_mode' => 'INCREMENTAL',
         ]);
 
+        /** @var list<array<string, mixed>> $errors */
         $errors = $body['data']['errors'] ?? [];
         if ($errors !== []) {
             $why = collect($errors)->flatMap(fn ($e) => array_merge([$e['message'] ?? ''], array_column($e['detail']['extra_errors'] ?? [], 'message')))

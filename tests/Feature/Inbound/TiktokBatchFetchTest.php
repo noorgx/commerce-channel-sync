@@ -1,5 +1,8 @@
 <?php
 
+use App\Domain\Channels\TiktokGateway;
+use App\Domain\Inbound\InboxRouter;
+use App\Domain\Orders\OrderIntake;
 use App\Jobs\FetchTiktokOrders;
 use App\Jobs\ProcessInbox;
 use App\Models\Channel;
@@ -26,7 +29,7 @@ it('does not fetch inline: an order webhook queues one coalescing batch fetch', 
     Queue::fake();
     $id = tiktokDelivery('1001');
 
-    (new ProcessInbox($id))->handle(app(App\Domain\Inbound\InboxRouter::class));
+    (new ProcessInbox($id))->handle(app(InboxRouter::class));
 
     Queue::assertPushed(FetchTiktokOrders::class, 1);
     expect(DB::table('inbox')->where('id', $id)->value('processed_at'))->toBeNull();   // done only when its order is applied
@@ -45,8 +48,8 @@ it('fetches up to 50 waiting orders in one Get Order Detail call and marks their
         return Http::response(['code' => 0, 'data' => ['orders' => $orders]]);
     });
 
-    (new FetchTiktokOrders)->handle(app(App\Domain\Channels\TiktokGateway::class), app(App\Domain\Orders\OrderIntake::class));
-    (new FetchTiktokOrders)->handle(app(App\Domain\Channels\TiktokGateway::class), app(App\Domain\Orders\OrderIntake::class));
+    (new FetchTiktokOrders)->handle(app(TiktokGateway::class), app(OrderIntake::class));
+    (new FetchTiktokOrders)->handle(app(TiktokGateway::class), app(OrderIntake::class));
 
     Http::assertSentCount(2);                                  // 60 orders: 50 + 10, not 60 calls
     expect(ChannelOrder::count())->toBe(60)
@@ -59,7 +62,7 @@ it('leaves a delivery for later when its order is not returned yet', function ()
     Http::fake(['*' => Http::response(['code' => 0, 'data' => ['orders' => [['id' => '3001', 'status' => 'UNPAID', 'update_time' => 1765792800,
         'line_items' => [['id' => 'a', 'seller_sku' => 'MUG-BLK']]]]]])]);
 
-    (new FetchTiktokOrders)->handle(app(App\Domain\Channels\TiktokGateway::class), app(App\Domain\Orders\OrderIntake::class));
+    (new FetchTiktokOrders)->handle(app(TiktokGateway::class), app(OrderIntake::class));
 
     expect(DB::table('inbox')->whereNull('processed_at')->pluck('delivery_id')->all())->toBe(['n-3002']);
 });

@@ -33,3 +33,6 @@ Thumbs.db
 **/caddy
 frankenphp
 frankenphp-worker.php
+
+/deploy/terraform/.terraform/
+*.tfstate*

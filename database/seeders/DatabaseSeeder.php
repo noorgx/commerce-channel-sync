@@ -31,7 +31,7 @@ class DatabaseSeeder extends Seeder
 
     public function run(): void
     {
-        User::firstOrCreate(['email' => 'admin@sync.local.test'], ['name' => 'Ops admin', 'password' => bcrypt(env('ADMIN_PASSWORD', 'admin-local-only'))]);
+        User::firstOrCreate(['email' => 'admin@sync.local.test'], ['name' => 'Ops admin', 'password' => bcrypt(config('app.demo_admin_password'))]);
 
         $channels = collect([
             ['code' => 'shopify', 'name' => 'Shopify', 'buffer' => 0, 'allocation_pct' => 100, 'conflict_rule' => 'ledger_wins'],
@@ -61,6 +61,7 @@ class DatabaseSeeder extends Seeder
             'tiktok' => ['external_product_id' => (string) (1729382561353660000 + $i), 'external_variant_id' => (string) (2729382476852920000 + $i),
                 'external_location_id' => '7068517275539719942'],
             'amazon' => ['external_variant_id' => $sku, 'product_type' => 'PRODUCT'],
+            default => throw new \InvalidArgumentException("unknown channel {$channel}"),
         };
     }
 }

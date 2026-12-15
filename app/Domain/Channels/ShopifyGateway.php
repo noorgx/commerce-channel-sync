@@ -5,11 +5,11 @@ namespace App\Domain\Channels;
 use App\Domain\Sync\RateLimit\Throttled;
 use App\Domain\Sync\RateLimit\TokenBucket;
 use App\Models\ChannelListing;
-use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 
 /**
  * Shopify Admin GraphQL 2026-10. inventorySetQuantities with compare-and-swap (changeFromQuantity) and the
+ *
  * @idempotent directive, both required since 2026-04. Cost points are taken before the call and the bucket is set
  * to what the server reports after it.
  */
@@ -54,6 +54,7 @@ GQL;
             ],
         ]);
 
+        /** @var list<array{code?: string, message?: string}> $errors */
         $errors = $body['data']['inventorySetQuantities']['userErrors'] ?? [];
         if ($errors === []) {
             return PushResult::applied($quantity);
@@ -68,12 +69,17 @@ GQL;
     public function currentQuantity(ChannelListing $listing): ?int
     {
         $body = $this->call(self::GET, 2, ['item' => $listing->external_variant_id, 'location' => $listing->external_location_id]);
-        $q = collect($body['data']['inventoryItem']['inventoryLevel']['quantities'] ?? [])->firstWhere('name', 'available');
+        /** @var list<array{name: string, quantity: int}> $quantities */
+        $quantities = $body['data']['inventoryItem']['inventoryLevel']['quantities'] ?? [];
+        $q = collect($quantities)->firstWhere('name', 'available');
 
         return $q === null ? null : (int) $q['quantity'];
     }
 
-    /** @return array<string, mixed> */
+    /**
+     * @param  array<string, mixed>  $variables
+     * @return array<string, mixed>
+     */
     private function call(string $query, int $cost, array $variables): array
     {
         if (($wait = $this->bucket->take($cost)) > 0) {
@@ -89,7 +95,9 @@ GQL;
         $body = $response->json() ?? [];
         $this->followServerCost($body);
 
-        if (collect($body['errors'] ?? [])->contains(fn ($e) => ($e['extensions']['code'] ?? null) === 'THROTTLED') || $response->status() === 429) {
+        /** @var list<array<string, mixed>> $graphErrors */
+        $graphErrors = $body['errors'] ?? [];
+        if (collect($graphErrors)->contains(fn ($e) => ($e['extensions']['code'] ?? null) === 'THROTTLED') || $response->status() === 429) {
             throw new Throttled('shopify', $this->waitFor($body, $cost), 'THROTTLED');
         }
         if (! empty($body['errors'])) {
@@ -99,6 +107,7 @@ GQL;
         return $body;
     }
 
+    /** @param array<string, mixed> $body */
     private function followServerCost(array $body): void
     {
         $status = $body['extensions']['cost']['throttleStatus'] ?? null;
@@ -107,7 +116,11 @@ GQL;
         }
     }
 
-    /** Time until the bucket holds $cost points, from what the server said is left. */
+    /**
+     * Time until the bucket holds $cost points, from what the server said is left.
+     *
+     * @param  array<string, mixed>  $body
+     */
     private function waitFor(array $body, int $cost): int
     {
         $status = $body['extensions']['cost']['throttleStatus'] ?? ['currentlyAvailable' => 0, 'restoreRate' => 100];

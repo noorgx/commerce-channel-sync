@@ -1,5 +1,9 @@
 <?php
 
+use App\Domain\Channels\TiktokGateway;
+use App\Domain\Inbound\InboxRouter;
+use App\Domain\Orders\OrderIntake;
+use App\Jobs\FetchTiktokOrders;
 use App\Jobs\ProcessInbox;
 use App\Models\Channel;
 use App\Models\ChannelListing;
@@ -27,7 +31,7 @@ it('turns a Shopify orders/create delivery into a reserved order', function () {
     $id = inbox('shopify', 'orders/create', ['id' => 1001, 'updated_at' => '2026-12-15T10:00:00Z', 'cancelled_at' => null,
         'fulfillment_status' => null, 'financial_status' => 'paid', 'line_items' => [['sku' => 'MUG-BLK', 'quantity' => 2]]]);
 
-    (new ProcessInbox($id))->handle(app(App\Domain\Inbound\InboxRouter::class));
+    (new ProcessInbox($id))->handle(app(InboxRouter::class));
 
     expect(StockLevel::find($this->mug->id)->reserved)->toBe(2)
         ->and(DB::table('inbox')->where('id', $id)->value('processed_at'))->not->toBeNull();
@@ -39,8 +43,8 @@ it('fetches the TikTok order detail for an order status webhook, then applies it
         'line_items' => [['id' => '1', 'seller_sku' => 'MUG-BLK'], ['id' => '2', 'seller_sku' => 'MUG-BLK'], ['id' => '3', 'seller_sku' => 'MUG-BLK']]]]]])]);
     $id = inbox('tiktok', 'tiktok:1', ['type' => 1, 'data' => ['order_id' => '576486316948490001', 'order_status' => 'AWAITING_SHIPMENT']]);
 
-    (new ProcessInbox($id))->handle(app(App\Domain\Inbound\InboxRouter::class));
-    (new App\Jobs\FetchTiktokOrders)->handle(app(App\Domain\Channels\TiktokGateway::class), app(App\Domain\Orders\OrderIntake::class));
+    (new ProcessInbox($id))->handle(app(InboxRouter::class));
+    (new FetchTiktokOrders)->handle(app(TiktokGateway::class), app(OrderIntake::class));
 
     expect(StockLevel::find($this->mug->id)->reserved)->toBe(3)
         ->and(ChannelOrder::first()->channel_status)->toBe('AWAITING_SHIPMENT')
@@ -55,14 +59,14 @@ it('routes TikTok inventory events (type 71) to the conflict rules', function ()
     $id = inbox('tiktok', 'tiktok:71', ['type' => 71, 'data' => ['event_id' => 'e', 'sku_id' => 555,
         'change_detail' => [['idempotency_key' => 'c', 'trigger_source' => 'manual_adjustment', 'available_quantity_delta' => -3]]]]);
 
-    (new ProcessInbox($id))->handle(app(App\Domain\Inbound\InboxRouter::class));
+    (new ProcessInbox($id))->handle(app(InboxRouter::class));
 
     expect(StockLevel::find($this->mug->id)->on_hand)->toBe(7);
 });
 
 it('marks topics it does not handle as processed without doing anything', function () {
     $id = inbox('tiktok', 'tiktok:56', ['type' => 56, 'data' => []]);
-    (new ProcessInbox($id))->handle(app(App\Domain\Inbound\InboxRouter::class));
+    (new ProcessInbox($id))->handle(app(InboxRouter::class));
 
     expect(DB::table('inbox')->where('id', $id)->value('processed_at'))->not->toBeNull();
 });
@@ -70,7 +74,7 @@ it('marks topics it does not handle as processed without doing anything', functi
 it('does not process the same delivery twice', function () {
     $id = inbox('shopify', 'orders/create', ['id' => 1001, 'updated_at' => '2026-12-15T10:00:00Z', 'cancelled_at' => null,
         'fulfillment_status' => null, 'line_items' => [['sku' => 'MUG-BLK', 'quantity' => 2]]]);
-    $router = app(App\Domain\Inbound\InboxRouter::class);
+    $router = app(InboxRouter::class);
     (new ProcessInbox($id))->handle($router);
     DB::table('channel_orders')->delete();                 // even if the order row were gone, the inbox row says done
     (new ProcessInbox($id))->handle($router);

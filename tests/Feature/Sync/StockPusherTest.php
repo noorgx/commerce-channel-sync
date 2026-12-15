@@ -3,12 +3,17 @@
 use App\Domain\Channels\ChannelGateway;
 use App\Domain\Channels\GatewayRegistry;
 use App\Domain\Channels\PushResult;
+use App\Domain\Sync\Metrics;
+use App\Domain\Sync\PushScheduler;
 use App\Domain\Sync\StockPusher;
+use App\Jobs\PushStock;
 use App\Models\Channel;
 use App\Models\ChannelListing;
 use App\Models\StockLevel;
 use App\Models\Variant;
+use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Redis;
 
 /** Records every call; answers from a queue of results (default: applied). */
 class FakeGateway implements ChannelGateway
@@ -113,17 +118,16 @@ it('uses a new idempotency key for a new attempt at the same stock version, so a
 });
 
 it('runs one push per listing at a time (a second worker waits instead of double counting)', function () {
-    $middleware = (new App\Jobs\PushStock($this->listing->id))->middleware();
+    $middleware = (new PushStock($this->listing->id))->middleware();
 
-    expect($middleware[0])->toBeInstanceOf(Illuminate\Queue\Middleware\WithoutOverlapping::class)
+    expect($middleware[0])->toBeInstanceOf(WithoutOverlapping::class)
         ->and($middleware[0]->key)->toBe((string) $this->listing->id);
 });
-
 
 it('a forced push of a SKU whose stock never changed (version 0) settles, instead of staying owed forever', function () {
     StockLevel::where('variant_id', $this->variant->id)->update(['version' => 0]);
     $this->listing->update(['dirty_version' => 0, 'pushed_version' => 0]);
-    app(App\Domain\Sync\PushScheduler::class)->force($this->listing->id);   // first connection of a channel
+    app(PushScheduler::class)->force($this->listing->id);   // first connection of a channel
 
     app(StockPusher::class)->push($this->listing->id);
 
@@ -132,10 +136,10 @@ it('a forced push of a SKU whose stock never changed (version 0) settles, instea
 });
 
 it('records propagation lag only for pushes caused by a stock change, not for forced resyncs', function () {
-    Illuminate\Support\Facades\Redis::flushdb();
+    Redis::flushdb();
     $this->listing->update(['pushed_version' => 4]);          // already current
-    app(App\Domain\Sync\PushScheduler::class)->force($this->listing->id);
+    app(PushScheduler::class)->force($this->listing->id);
     app(StockPusher::class)->push($this->listing->id);
 
-    expect(App\Domain\Sync\Metrics::lagHistogram()['buckets'])->toBe([]);
+    expect(Metrics::lagHistogram()['buckets'])->toBe([]);
 });

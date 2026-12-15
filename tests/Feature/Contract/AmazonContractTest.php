@@ -1,6 +1,8 @@
 <?php
 
 use App\Domain\Channels\AmazonGateway;
+use App\Domain\Orders\Mappers\AmazonOrderMapper;
+use App\Domain\Orders\OrderState;
 use App\Models\Channel;
 use App\Models\ChannelListing;
 use Illuminate\Http\Client\Request;
@@ -105,9 +107,9 @@ it('maps every fulfillment status the Orders model defines', function () {
     $statuses = spec('orders_2026-01-01.json')['definitions']['FulfillmentStatus']['enum'];
 
     foreach ($statuses as $status) {
-        $data = App\Domain\Orders\Mappers\AmazonOrderMapper::fromSearch(['orderId' => '1', 'lastUpdatedTime' => '2026-12-15T00:00:00Z',
+        $data = AmazonOrderMapper::fromSearch(['orderId' => '1', 'lastUpdatedTime' => '2026-12-15T00:00:00Z',
             'fulfillment' => ['fulfillmentStatus' => $status], 'orderItems' => []]);
-        expect($data->state)->toBeInstanceOf(App\Domain\Orders\OrderState::class);
+        expect($data->state)->toBeInstanceOf(OrderState::class);
     }
 });
 

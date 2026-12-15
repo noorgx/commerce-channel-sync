@@ -13,6 +13,7 @@ final class Metrics
     /** Seconds from a stock change to the channel having it. */
     public const LAG_BUCKETS = [0.5, 1, 2, 5, 10, 30, 60, 120, 300];
 
+    /** @param array<string, string> $labels */
     public static function count(string $name, array $labels = [], int $by = 1): void
     {
         Redis::hincrby('metrics:counters', self::key($name, $labels), $by);
@@ -41,6 +42,7 @@ final class Metrics
         return ['buckets' => array_map('intval', Redis::hgetall('metrics:lag') ?: []), 'sums' => array_map('floatval', Redis::hgetall('metrics:lag_sum') ?: [])];
     }
 
+    /** @param array<string, string> $labels */
     private static function key(string $name, array $labels): string
     {
         ksort($labels);

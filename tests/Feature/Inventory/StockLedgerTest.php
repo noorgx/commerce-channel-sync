@@ -5,6 +5,7 @@ use App\Models\Channel;
 use App\Models\ChannelListing;
 use App\Models\StockLevel;
 use App\Models\Variant;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 
 function variantWithStock(int $onHand, int $reserved = 0): Variant
@@ -54,7 +55,7 @@ it('bumps the version and marks every listing of the SKU as owing a push', funct
 it('never lets the database hold more reserved than on hand', function () {
     $v = variantWithStock(1);
     DB::table('stock_levels')->where('variant_id', $v->id)->update(['reserved' => 2]);
-})->throws(Illuminate\Database\QueryException::class);
+})->throws(QueryException::class);
 
 it('sets stock from a count and keeps reservations', function () {
     $v = variantWithStock(10, 4);

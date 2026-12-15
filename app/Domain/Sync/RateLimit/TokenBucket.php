@@ -72,7 +72,7 @@ LUA;
     {
         $tokens = Redis::hget($this->redisKey(), 'tokens');
 
-        return $tokens === null ? $this->capacity : (float) $tokens;
+        return is_numeric($tokens) ? (float) $tokens : $this->capacity;   // missing field: hget returns false, not null
     }
 
     private function redisKey(): string

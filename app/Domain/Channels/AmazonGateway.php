@@ -5,6 +5,7 @@ namespace App\Domain\Channels;
 use App\Domain\Sync\RateLimit\Throttled;
 use App\Domain\Sync\RateLimit\TokenBucket;
 use App\Models\ChannelListing;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 
@@ -36,7 +37,7 @@ final class AmazonGateway implements ChannelGateway
             throw new Throttled('amazon', $wait, 'searchOrders usage plan');
         }
         $query = ['marketplaceIds' => config('channels.amazon.marketplace_id'), 'includedData' => 'FULFILLMENT', 'maxResultsPerPage' => 100]
-            + ($paginationToken === null ? ['lastUpdatedAfter' => \Illuminate\Support\Carbon::instance($updatedAfter)->utc()->format('Y-m-d\\TH:i:s\\Z')]
+            + ($paginationToken === null ? ['lastUpdatedAfter' => Carbon::instance($updatedAfter)->utc()->format('Y-m-d\\TH:i:s\\Z')]
                 : ['paginationToken' => $paginationToken]);
         $response = Http::withHeaders(['x-amz-access-token' => $this->accessToken()])->timeout(15)->acceptJson()
             ->get(rtrim(config('channels.amazon.base_url'), '/').'/orders/2026-01-01/orders?'.http_build_query($query));
@@ -85,7 +86,10 @@ final class AmazonGateway implements ChannelGateway
             return PushResult::applied($quantity);
         }
 
-        return PushResult::rejected(collect($body['issues'] ?? $body['errors'] ?? [])->pluck('message')->implode('; ') ?: 'not accepted');
+        /** @var list<array{message?: string}> $issues */
+        $issues = $body['issues'] ?? $body['errors'] ?? [];
+
+        return PushResult::rejected(collect($issues)->pluck('message')->implode('; ') ?: 'not accepted');
     }
 
     public function currentQuantity(ChannelListing $listing): ?int

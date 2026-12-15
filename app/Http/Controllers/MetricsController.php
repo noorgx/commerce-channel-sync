@@ -21,7 +21,7 @@ final class MetricsController
             }
         };
 
-        $byChannel = fn ($query) => collect($query)->mapWithKeys(fn ($r) => ["channel=\"{$r->code}\"" => (int) $r->n]);
+        $byChannel = fn (array $query) => collect($query)->mapWithKeys(fn ($r) => ["channel=\"{$r->code}\"" => (int) $r->n]);
         $gauge('sync_pushes_owed', 'Listings whose stock version is ahead of what the channel has',
             $byChannel(DB::select('select c.code, count(l.id) n from channels c left join channel_listings l on l.channel_id = c.id and l.dirty_version > l.pushed_version group by c.code')));
         $gauge('sync_orders', 'Orders stored, by channel', $byChannel(DB::select('select c.code, count(o.id) n from channels c left join channel_orders o on o.channel_id = c.id group by c.code')));

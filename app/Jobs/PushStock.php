@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Domain\Sync\Metrics;
 use App\Domain\Sync\RateLimit\Throttled;
 use App\Domain\Sync\StockPusher;
 use Illuminate\Contracts\Queue\ShouldBeUniqueUntilProcessing;
@@ -50,7 +51,7 @@ final class PushStock implements ShouldBeUniqueUntilProcessing, ShouldQueue
         try {
             $pusher->push($this->listingId);
         } catch (Throttled $e) {
-            \App\Domain\Sync\Metrics::count('sync_throttled_total', ['channel' => $e->channel]);
+            Metrics::count('sync_throttled_total', ['channel' => $e->channel]);
             $this->release((int) ceil($e->retryAfterMs / 1000) + random_int(0, 1));   // jitter spreads the retries
         }
     }

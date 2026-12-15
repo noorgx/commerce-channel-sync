@@ -3,8 +3,10 @@
 use App\Domain\Channels\AmazonGateway;
 use App\Domain\Channels\PushOutcome;
 use App\Domain\Channels\ShopifyGateway;
+use App\Domain\Channels\Signatures;
 use App\Domain\Channels\TiktokGateway;
 use App\Domain\Sync\RateLimit\Throttled;
+use App\Domain\Sync\RateLimit\TokenBucket;
 use App\Models\Channel;
 use App\Models\ChannelListing;
 use Illuminate\Http\Client\Request;
@@ -43,7 +45,7 @@ describe('Shopify', function () {
                 && $q['variables']['input']['name'] === 'available'
                 && $qty === ['inventoryItemId' => 'gid://shopify/InventoryItem/30322695', 'locationId' => 'gid://shopify/Location/124656943', 'quantity' => 10, 'changeFromQuantity' => 12];
         });
-        expect((new App\Domain\Sync\RateLimit\TokenBucket('shopify:points', 2000, 100))->level())->toBeLessThan(1710);
+        expect((new TokenBucket('shopify:points', 2000, 100))->level())->toBeLessThan(1710);
     });
 
     it('reports a stale compare-and-swap with the value the channel now has', function () {
@@ -77,7 +79,7 @@ describe('TikTok Shop', function () {
         Http::assertSent(function (Request $r) {
             parse_str(parse_url($r->url(), PHP_URL_QUERY), $q);
             $path = parse_url($r->url(), PHP_URL_PATH);
-            $expected = App\Domain\Channels\Signatures::tiktokRequestSign('/product/202309/products/1729382561353664372/inventory/update', $q, $r->body(), 'local_app_secret');
+            $expected = Signatures::tiktokRequestSign('/product/202309/products/1729382561353664372/inventory/update', $q, $r->body(), 'local_app_secret');
 
             return str_ends_with($path, '/product/202309/products/1729382561353664372/inventory/update')
                 && $r->header('x-tts-access-token')[0] === 'TTP_local_only'
