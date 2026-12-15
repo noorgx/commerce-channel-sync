@@ -1,0 +1,28 @@
+# Local stack. Tests: docker compose up -d mysql valkey, then run Pest in the dev image (see README).
+name: channel-sync
+
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: sync
+      MYSQL_USER: sync
+      MYSQL_PASSWORD: sync-local-only
+      MYSQL_ROOT_PASSWORD: root-local-only
+    command: ['--innodb-lock-wait-timeout=10']
+    ports: ['3307:3306']
+    volumes: [mysql:/var/lib/mysql, ./docker/mysql-init.sql:/docker-entrypoint-initdb.d/init.sql:ro]
+    healthcheck:
+      test: ['CMD', 'mysqladmin', 'ping', '-h', '127.0.0.1', '-usync', '-psync-local-only']
+      interval: 3s
+      retries: 40
+
+  valkey:
+    image: valkey/valkey:8-alpine
+    ports: ['6380:6379']
+    healthcheck:
+      test: ['CMD', 'valkey-cli', 'ping']
+      interval: 3s
+
+volumes:
+  mysql: {}
