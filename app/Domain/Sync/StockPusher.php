@@ -31,10 +31,11 @@ final class StockPusher
         }
         $level = StockLevel::findOrFail($listing->variant_id);
         $version = $level->version;
+        $pending = $listing->pending_channel_delta;          // channel order changes this push accounts for
         $quantity = Allocation::published($level->available(), $listing->channel->buffer, $listing->channel->allocation_pct);
 
-        if ($listing->last_pushed_qty === $quantity && $listing->last_known_channel_qty === $quantity) {
-            $this->markPushed($listing, $version, $quantity);    // channel already right: no API call
+        if ($listing->last_pushed_qty === $quantity && $listing->expectedChannelQty() === $quantity) {
+            $this->markPushed($listing, $version, $quantity, $pending);    // channel already right: no API call
 
             return;
         }
@@ -45,6 +46,7 @@ final class StockPusher
 
         if ($result->outcome === PushOutcome::Stale) {
             $result = $this->resolveDrift($listing, $result, $quantity, $key);
+            $pending = 0;                                        // drift reset the pending delta: the channel value is known
             if ($result === null) {
                 return;                                          // the ledger moved; its own push will follow
             }
@@ -58,19 +60,21 @@ final class StockPusher
             return;
         }
 
-        $this->markPushed($listing, $version, $quantity);
+        $this->markPushed($listing, $version, $quantity, $pending);
     }
 
     /** Someone changed the quantity on the channel since our last push. Apply the channel's conflict rule. */
     private function resolveDrift(ChannelListing $listing, PushResult $stale, int $quantity, string $key): ?PushResult
     {
         $channelQty = $stale->channelQuantity;
-        $this->events->record('drift', "{$listing->channel->name} shows {$channelQty}, we last sent {$listing->last_pushed_qty}",
-            $listing->channel_id, $listing->variant_id, ['channel' => $channelQty, 'ours' => $listing->last_pushed_qty]);
-        $listing->update(['last_known_channel_qty' => $channelQty]);
+        $expected = $listing->expectedChannelQty();
+        $this->events->record('drift', "{$listing->channel->name} shows {$channelQty}, expected {$expected}",
+            $listing->channel_id, $listing->variant_id, ['channel' => $channelQty, 'expected' => $expected]);
+        // The channel's value is now known exactly, so earlier order changes are already inside it.
+        $listing->update(['last_known_channel_qty' => $channelQty, 'pending_channel_delta' => 0]);
 
-        if ($listing->channel->conflict_rule === 'channel_adjusts_ledger' && $channelQty !== null && $listing->last_pushed_qty !== null) {
-            $delta = $channelQty - $listing->last_pushed_qty;
+        if ($listing->channel->conflict_rule === 'channel_adjusts_ledger' && $channelQty !== null && $expected !== null) {
+            $delta = $channelQty - $expected;
             $onHand = StockLevel::findOrFail($listing->variant_id)->on_hand;
             $this->ledger->setOnHand($listing->variant_id, max(0, $onHand + $delta), "channel:{$listing->channel->code}:{$listing->id}", 'channel_adjust');
 
@@ -81,9 +85,11 @@ final class StockPusher
         return $this->gateways->for($listing->channel->code)->setQuantity($listing->fresh(), $quantity, $key.'-retry');
     }
 
-    private function markPushed(ChannelListing $listing, int $version, int $quantity): void
+    /** $accounted: the pending channel delta read before the push; orders that arrived during it stay pending. */
+    private function markPushed(ChannelListing $listing, int $version, int $quantity, int $accounted): void
     {
         DB::update('update channel_listings set last_pushed_qty = ?, last_known_channel_qty = ?, last_pushed_at = now(),
-            pushed_version = greatest(pushed_version, ?) where id = ?', [$quantity, $quantity, $version, $listing->id]);
+            pending_channel_delta = pending_channel_delta - ?, pushed_version = greatest(pushed_version, ?) where id = ?',
+            [$quantity, $quantity, $accounted, $version, $listing->id]);
     }
 }

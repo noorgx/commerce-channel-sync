@@ -17,4 +17,10 @@ class ChannelListing extends Model
     public function channel(): BelongsTo { return $this->belongsTo(Channel::class); }
 
     public function variant(): BelongsTo { return $this->belongsTo(Variant::class); }
+
+    /** What the channel should show now: our last value plus its own order changes since. Null before the first push. */
+    public function expectedChannelQty(): ?int
+    {
+        return $this->last_known_channel_qty === null ? null : $this->last_known_channel_qty + $this->pending_channel_delta;
+    }
 }

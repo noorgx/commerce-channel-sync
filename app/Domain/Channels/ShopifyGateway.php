@@ -49,7 +49,7 @@ GQL;
                     'inventoryItemId' => $listing->external_variant_id,
                     'locationId' => $listing->external_location_id,
                     'quantity' => $quantity,
-                    'changeFromQuantity' => $listing->last_known_channel_qty,   // null opts out for the very first push
+                    'changeFromQuantity' => $listing->expectedChannelQty(),   // null opts out for the very first push
                 ]],
             ],
         ]);

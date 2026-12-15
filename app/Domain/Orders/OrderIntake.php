@@ -40,6 +40,9 @@ final class OrderIntake
                 return;
             }
             foreach ($order->lines()->whereNotNull('variant_id')->get() as $line) {
+                if ($data->state === OrderState::Cancelled) {
+                    $this->channelExpects($channel->id, $line->variant_id, $line->quantity);   // the channel restocks it
+                }
                 if ($line->reserved_quantity > 0) {
                     $ref = "{$data->channel}:{$data->externalId}";
                     $data->state === OrderState::Shipped
@@ -72,6 +75,9 @@ final class OrderIntake
                 $short = $short || $reserved < $line->quantity;
             }
             $order->lines()->create(['variant_id' => $variantId, 'sku' => $line->sku, 'quantity' => $line->quantity, 'reserved_quantity' => $reserved]);
+            if ($variantId !== null && $data->state !== OrderState::Cancelled) {
+                $this->channelExpects($channel->id, $variantId, -$line->quantity);   // the channel took it off its own stock
+            }
         }
 
         if ($short) {
@@ -89,5 +95,12 @@ final class OrderIntake
             }
             $order->update(['state' => $data->state->value]);
         }
+    }
+
+    /** The channel changes its own stock for its orders before our next push: remember it so it is not taken for an edit. */
+    private function channelExpects(int $channelId, int $variantId, int $delta): void
+    {
+        DB::update('update channel_listings set pending_channel_delta = pending_channel_delta + ? where channel_id = ? and variant_id = ?',
+            [$delta, $channelId, $variantId]);
     }
 }
