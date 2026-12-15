@@ -1,58 +1,117 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# Multichannel Stock & Order Sync: Shopify, TikTok Shop, Amazon
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+Showcase project (not client work). One warehouse ledger feeding three sales channels: orders from every channel
+reserve the same stock, and every change goes back out to each channel within seconds, inside each provider's rate
+limits. Stock edits made on a channel's own admin are either put back or applied, per channel rule.
 
-## About Laravel
+Laravel 13 · PHP 8.5 · Octane (FrankenPHP) · Horizon · MySQL 8.4 · Valkey 8 · Filament 5 · Pest · Node simulator · k6 · Prometheus + Grafana · Terraform (AWS)
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+![Stock levels across the three channels](docs/screenshots/05-stock.png)
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+## Results
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+Measured on the local compose stack against the channel simulator (rules and limits copied from the 2026 API docs).
 
-## Learning Laravel
+| What | Number |
+|---|---|
+| Oversell | 120 simultaneous orders across 3 channels: 237 of 237 units reserved, **0 oversold**, each order stored once |
+| Load | 40 orders/s for 60 s (2,401 orders): **0 deadlocks, 0 failed jobs, 0 refused calls**, drained 5.4 s after the last order |
+| Propagation p95 | Shopify 1.84 s, TikTok 1.90 s, Amazon 2.55 s (stock change to channel accepted) |
+| Webhook ack | k6 p95 57 to 66 ms, 0 failed |
+| Channel calls in that run | Shopify 1,016, TikTok 500 (batch fetch, 50 orders a call), Amazon 190 |
+| Throttle storm | Shopify throttles for 6 s: every listing converged 12.0 s after it began, no job used a retry |
+| Channel edits | TikTok +5 by a person: ledger 50 to 55 in 0.6 s. Shopify -3: put back in 27.6 s, ledger unchanged |
+| False drift | 1 drift event for 1 real edit (was 44 before the settled-read check, ADR 3) |
+| Full resync | 72 listings converged in 15.6 s |
+| Tests | 115 Pest tests (unit, feature on MySQL + Valkey, Amazon contracts, every admin page rendered), Larastan level 6, Pint |
 
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.
+Fixes the e2e and load runs forced (all in the commits and ADRs): 196 deadlocks from gap locks (insert, then lock),
+a 192 s drain (TikTok batch fetch), a corrective push Shopify replayed from cache (idempotency key names the change),
+and 44 false drift events (settled live reads). Running e2e right after the load script found a forced push that
+let the next real change look already pushed (fixed: forced pushes bump the stock version), and verifications that
+died on one throttle wait. The screenshot pass found the admin and Horizon closed to everyone on the production image
+(fixed: `is_admin` gate) and three admin pages failing (now all rendered in tests).
 
-In addition, [Laracasts](https://laracasts.com) contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
+## Screenshots
 
-You can also watch bite-sized lessons with real-world projects on [Laravel Learn](https://laravel.com/learn), where you will be guided through building a Laravel application from scratch while learning PHP fundamentals.
+Local stack after a fresh seed and the end-to-end run (Grafana: e2e then the 20 orders/s CI load gate).
 
-## Agentic Development
+| | |
+|---|---|
+| ![Dashboard](docs/screenshots/02-dashboard.png) **Dashboard:** orders, pushes owed, webhooks waiting, oversold, drift, dead letters | ![Channels](docs/screenshots/03-channels.png) **Channels:** buffer, share and edit rule per channel |
+| ![Rules](docs/screenshots/04-channel-rules.png) **Channel rules:** only TikTok can apply edits to the warehouse | ![Stock](docs/screenshots/05-stock.png) **Stock:** ledger next to what each channel shows |
+| ![Set count](docs/screenshots/06-set-count.png) **Set count:** a stock count goes through the ledger and out to every channel | ![Orders](docs/screenshots/07-orders.png) **Orders:** every channel's orders in one list, channel status kept |
+| ![Events](docs/screenshots/08-sync-events.png) **Sync events:** the one Shopify edit put back, the TikTok edit applied | ![Dead letters](docs/screenshots/09-dead-letters.png) **Dead letters:** failed jobs with retry (0 after the run) |
+| ![Grafana](docs/screenshots/10-grafana.png) **Grafana:** orders/s, pushes by outcome, propagation p50/p95, backlog, rate-limit waits | ![Horizon](docs/screenshots/11-horizon.png) **Horizon:** inbound and push pools, 0 failed |
+| ![Login](docs/screenshots/01-login.png) **Login:** admins only (is_admin), Horizon behind the same rule | |
 
-Laravel's predictable structure and conventions make it ideal for AI coding agents like Claude Code, Cursor, and GitHub Copilot. Install [Laravel Boost](https://laravel.com/docs/ai) to supercharge your AI workflow:
+## How it works
 
-```bash
-composer require laravel/boost --dev
-
-php artisan boost:install
+```
+Shopify / TikTok webhook (HMAC on raw body) -> inbox (unique delivery id) -> 200 in ~40 ms
+Amazon: searchOrders every 3 min (no HTTP webhooks; SQS in production)
+inbound worker
+  TikTok: claim 50 deliveries (SKIP LOCKED) -> one Get Order Detail call -> one short transaction per order
+  intake: insertOrIgnore order, lock it, lines in variant order -> reserve (reserved <= on_hand, CHECK)
+  stock version + 1 -> listings dirty
+push worker (one per listing at a time, coalesced)
+  token bucket in Valkey, 10% under each limit -> absolute quantity
+  Shopify inventorySetQuantities with changeFromQuantity (CAS) + @idempotent key
+  TikTok inventory/update, Amazon patchListingsItem
+  stale CAS -> retry against the current value; throttled -> release after the wait
+reconciler (every minute): pushes still owed, deliveries stuck > 2 min
 ```
 
-Boost provides your agent 15+ tools and skills that help agents build Laravel applications while following best practices.
+| Channel edit rule | Channels | What happens |
+|---|---|---|
+| `ledger_wins` | all | edit verified with two live reads, recorded as drift, ledger value pushed back |
+| `channel_adjusts_ledger` | TikTok only | webhook 71 `manual_adjustment` moves the ledger; our own `api_sync` and order changes are ignored |
 
-## Contributing
+## Run it
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+```bash
+docker compose up -d --build --wait     # app :8000, Horizon, scheduler, simulator :4010, MySQL :3307, Valkey :6380
+docker compose exec app php artisan migrate --seed
+python scripts/e2e.py                   # resync, 120-order burst, channel edits, throttle storm
+python scripts/load.py 40 60s           # k6 through the simulator, then drain and checks
+scripts/test.sh                         # Pest on MySQL + Valkey
+```
 
-## Code of Conduct
+Admin: http://localhost:8000/admin (seeded user `admin@sync.local.test`, password from `ADMIN_PASSWORD`, local default in
+`config/app.php`) · Horizon: /horizon · Grafana: http://localhost:3007 · Prometheus: http://localhost:9091
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+## Limits and assumptions
 
-## Security Vulnerabilities
+- TikTok Shop does not publish a QPS in the docs we could read: we cap at 9/s and the simulator enforces 10/s.
+- Shopify and Amazon edits are never applied to the ledger (their webhooks do not say who changed stock).
+- Amazon notifications need an SQS destination on the seller account; the code polls until then.
+- Not deployed: Terraform validates in CI; applying it costs money (below).
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+## Live accounts (todo, needs the owner)
 
-## License
+| Needs | Change |
+|---|---|
+| Shopify custom app (Admin API token, webhook secret) | `SHOPIFY_*`; register orders and inventory_levels webhooks |
+| TikTok Shop Partner app (app key, secret, shop cipher, token) | `TIKTOK_*`; subscribe webhooks 1, 11, 71 |
+| Amazon SP-API developer + seller (LWA client, refresh token, seller id) | `AMAZON_*`; optional SQS destination |
+| AWS account | `terraform apply` in deploy/terraform with an image and an ACM certificate |
 
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+## Cost (estimate, AWS eu-west-2)
+
+| Item | Monthly |
+|---|---|
+| Fargate ARM: 2 app + 2 Horizon (0.5 vCPU, 1 GB) + scheduler | ~$65 |
+| RDS MySQL db.t4g.medium Multi-AZ, 50 GB | ~$115 |
+| ElastiCache Valkey cache.t4g.small x2 | ~$50 |
+| ALB + one NAT gateway | ~$60 plus traffic |
+| Secrets Manager, CloudWatch logs, SQS | ~$10 |
+| **Total** | **~$300** |
+
+Single-AZ RDS and one Valkey node bring it to about $190 for a smaller shop. Channel APIs are free to call.
+
+## Docs
+
+- Diagrams: [docs/diagrams/architecture.drawio](docs/diagrams/architecture.drawio), 9 pages, PNGs beside it
+  (context, containers, AWS deployment, data flow, sequence with failure paths, use cases, modules, ERD, state machines).
+- ADRs: [docs/adr](docs/adr) (ledger and absolute pushes, rate limits, drift rules, idempotency keys, inbox and locks).
+- Amazon contracts: [contracts/amazon](contracts/amazon) (official SP-API models, Apache-2.0).
