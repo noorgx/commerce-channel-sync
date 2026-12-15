@@ -34,7 +34,9 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with: { php-version: '8.5', extensions: 'pdo_mysql, redis, intl, bcmath, pcntl', coverage: none }
       - uses: actions/cache@v4
-        with: { path: vendor, key: vendor-${{ hashFiles('composer.lock') }} }
+        with:
+          path: vendor
+          key: vendor-${{ hashFiles('composer.lock') }}
       - run: composer install --no-interaction --prefer-dist
       - run: ./vendor/bin/pint --test
       - run: ./vendor/bin/phpstan analyse --no-progress --memory-limit=1G
