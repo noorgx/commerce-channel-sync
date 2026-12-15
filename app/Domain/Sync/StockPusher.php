@@ -29,12 +29,17 @@ final class StockPusher
             return;
         }
         $level = StockLevel::findOrFail($listing->variant_id);
-        $version = $level->version;
+        // The version this push settles: the stock version, or the dirty version a forced push set above it (a SKU
+        // whose stock never changed has version 0). A change during the push raises dirty_version past it again.
+        $version = max($level->version, $listing->dirty_version);
+        // Lag is measured only for a real stock change after an earlier push. A forced push (resync, channel edit to undo)
+        // clears last_pushed_qty and lowers pushed_version on purpose, so it is not counted.
+        $stockDriven = $listing->last_pushed_qty !== null && $level->version > $listing->pushed_version;
         $pending = $listing->pending_channel_delta;          // channel order changes this push accounts for
         $quantity = Allocation::published($level->available(), $listing->channel->buffer, $listing->channel->allocation_pct);
 
         if ($listing->last_pushed_qty === $quantity && $listing->expectedChannelQty() === $quantity) {
-            $this->markPushed($listing, $version, $quantity, $pending);    // channel already right: no API call
+            $this->markPushed($listing, $version, $quantity, $pending, false);    // channel already right: no API call
 
             return;
         }
@@ -56,7 +61,7 @@ final class StockPusher
             return;
         }
 
-        $this->markPushed($listing, $version, $quantity, $pending);
+        $this->markPushed($listing, $version, $quantity, $pending, $stockDriven);
     }
 
     /**
@@ -86,10 +91,10 @@ final class StockPusher
     }
 
     /** $accounted: the pending channel delta read before the push; orders that arrived during it stay pending. */
-    private function markPushed(ChannelListing $listing, int $version, int $quantity, int $accounted): void
+    private function markPushed(ChannelListing $listing, int $version, int $quantity, int $accounted, bool $stockDriven): void
     {
         $changedAt = StockLevel::where('variant_id', $listing->variant_id)->value('updated_at');
-        if ($changedAt !== null) {
+        if ($stockDriven && $changedAt !== null) {
             Metrics::lag($listing->channel->code, max(0, now()->diffInMilliseconds($changedAt, true) / 1000));
         }
         DB::update('update channel_listings set last_pushed_qty = ?, last_known_channel_qty = ?, last_pushed_at = now(),

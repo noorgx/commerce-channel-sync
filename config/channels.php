@@ -35,7 +35,8 @@ return [
         'seller_id' => env('AMAZON_SELLER_ID', 'A1LOCALSELLER'),
         'marketplace_id' => env('AMAZON_MARKETPLACE_ID', 'ATVPDKIKX0DER'),
         // Usage plans (developer-docs.amazon): patchListingsItem 5 rps burst 5; searchOrders 0.0056 rps burst 20.
-        'patch_rps' => (float) env('AMAZON_PATCH_RPS', 5),
+        // We run 10% under (4.5 rps), as for TikTok, so clock skew does not cost refused calls.
+        'patch_rps' => (float) env('AMAZON_PATCH_RPS', 4.5),
         'patch_burst' => (int) env('AMAZON_PATCH_BURST', 5),
         'search_rps' => (float) env('AMAZON_SEARCH_RPS', 0.0056),
         'search_burst' => (int) env('AMAZON_SEARCH_BURST', 20),

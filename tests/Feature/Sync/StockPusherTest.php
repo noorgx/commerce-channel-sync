@@ -119,3 +119,23 @@ it('runs one push per listing at a time (a second worker waits instead of double
         ->and($middleware[0]->key)->toBe((string) $this->listing->id);
 });
 
+
+it('a forced push of a SKU whose stock never changed (version 0) settles, instead of staying owed forever', function () {
+    StockLevel::where('variant_id', $this->variant->id)->update(['version' => 0]);
+    $this->listing->update(['dirty_version' => 0, 'pushed_version' => 0]);
+    app(App\Domain\Sync\PushScheduler::class)->force($this->listing->id);   // first connection of a channel
+
+    app(StockPusher::class)->push($this->listing->id);
+
+    $l = $this->listing->fresh();
+    expect($l->pushed_version)->toBeGreaterThanOrEqual($l->dirty_version);
+});
+
+it('records propagation lag only for pushes caused by a stock change, not for forced resyncs', function () {
+    Illuminate\Support\Facades\Redis::flushdb();
+    $this->listing->update(['pushed_version' => 4]);          // already current
+    app(App\Domain\Sync\PushScheduler::class)->force($this->listing->id);
+    app(StockPusher::class)->push($this->listing->id);
+
+    expect(App\Domain\Sync\Metrics::lagHistogram()['buckets'])->toBe([]);
+});

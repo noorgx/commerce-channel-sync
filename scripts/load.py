@@ -40,6 +40,8 @@ print(f"result: {orders} orders, {units} units reserved, converged {drain:.1f} s
 print(f"  channel calls during the run: {calls}  (Shopify allows ~10 inventory mutations/s at 100 points/s)")
 print(f"  calls refused by the channels: {refused or 'none'}")
 print(f"  oversold: {sql('select count(*) from channel_orders where oversold = 1')}, failed jobs: {sql('select count(*) from failed_jobs')}")
+owed = int(sql("select count(*) from channel_listings where dirty_version > pushed_version"))
+print(f"  listings still owing a push after the drain: {owed}")
 logs = subprocess.run(["docker", "compose", "logs", "--since", started, "horizon"], cwd=ROOT, capture_output=True, text=True).stdout
 print(f"  deadlocks retried: {logs.count('1213 Deadlock')}, jobs failed: {logs.count(' FAIL')}")
 print(json.dumps({"rate": rate, "duration": duration, "orders": orders, "drain_s": round(drain, 1), "calls": calls, "refused": refused}))
