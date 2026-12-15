@@ -17,9 +17,38 @@ final class AmazonGateway implements ChannelGateway
 {
     private readonly TokenBucket $patchBucket;
 
+    private readonly TokenBucket $searchBucket;
+
     public function __construct()
     {
         $this->patchBucket = new TokenBucket('amazon:patchListingsItem', config('channels.amazon.patch_burst'), config('channels.amazon.patch_rps'));
+        $this->searchBucket = new TokenBucket('amazon:searchOrders', config('channels.amazon.search_burst'), config('channels.amazon.search_rps'));
+    }
+
+    /**
+     * Orders API 2026-01-01 searchOrders, one page. Usage plan 0.0056 requests/s (one every ~3 min), burst 20.
+     *
+     * @return array{orders: list<array<string, mixed>>, next: ?string}
+     */
+    public function searchOrders(\DateTimeInterface $updatedAfter, ?string $paginationToken = null): array
+    {
+        if (($wait = $this->searchBucket->take()) > 0) {
+            throw new Throttled('amazon', $wait, 'searchOrders usage plan');
+        }
+        $query = ['marketplaceIds' => config('channels.amazon.marketplace_id'), 'includedData' => 'FULFILLMENT', 'maxResultsPerPage' => 100]
+            + ($paginationToken === null ? ['lastUpdatedAfter' => \Illuminate\Support\Carbon::instance($updatedAfter)->utc()->format('Y-m-d\\TH:i:s\\Z')]
+                : ['paginationToken' => $paginationToken]);
+        $response = Http::withHeaders(['x-amz-access-token' => $this->accessToken()])->timeout(15)->acceptJson()
+            ->get(rtrim(config('channels.amazon.base_url'), '/').'/orders/2026-01-01/orders?'.http_build_query($query));
+
+        if ($response->status() === 429) {
+            throw new Throttled('amazon', 180_000, 'searchOrders 429');
+        }
+        if (! $response->ok()) {
+            throw new ChannelError("Amazon searchOrders {$response->status()}");
+        }
+
+        return ['orders' => $response->json('orders') ?? [], 'next' => $response->json('pagination.nextToken')];
     }
 
     public function setQuantity(ChannelListing $listing, int $quantity, string $idempotencyKey): PushResult
