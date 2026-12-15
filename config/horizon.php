@@ -196,35 +196,39 @@ return [
     |
     */
 
+    // Two pools: webhook processing (orders reserve stock) and channel pushes (bounded by provider rate limits),
+    // so a push backlog during a throttle storm never delays order intake. Jobs set their own retries.
     'defaults' => [
-        'supervisor-1' => [
+        'inbound' => [
             'connection' => 'redis',
-            'queue' => ['default'],
+            'queue' => ['inbound', 'default'],
             'balance' => 'auto',
-            'autoScalingStrategy' => 'time',
-            'maxProcesses' => 1,
-            'maxTime' => 0,
-            'maxJobs' => 0,
+            'autoScalingStrategy' => 'size',
+            'maxProcesses' => 4,
             'memory' => 128,
             'tries' => 1,
             'timeout' => 60,
-            'nice' => 0,
+        ],
+        'push' => [
+            'connection' => 'redis',
+            'queue' => ['push'],
+            'balance' => 'auto',
+            'autoScalingStrategy' => 'size',
+            'maxProcesses' => 4,
+            'memory' => 128,
+            'tries' => 1,
+            'timeout' => 30,
         ],
     ],
 
     'environments' => [
         'production' => [
-            'supervisor-1' => [
-                'maxProcesses' => 10,
-                'balanceMaxShift' => 1,
-                'balanceCooldown' => 3,
-            ],
+            'inbound' => ['maxProcesses' => 8, 'balanceMaxShift' => 1, 'balanceCooldown' => 3],
+            'push' => ['maxProcesses' => 8, 'balanceMaxShift' => 1, 'balanceCooldown' => 3],
         ],
-
         'local' => [
-            'supervisor-1' => [
-                'maxProcesses' => 3,
-            ],
+            'inbound' => ['maxProcesses' => 4],
+            'push' => ['maxProcesses' => 4],
         ],
     ],
 

@@ -71,13 +71,9 @@ final class ChannelInventoryEvents
         $this->owePush($listing);
     }
 
-    /** Make the listing owe a push even when stock has not changed, and skip the "already right" shortcut. */
     private function owePush(ChannelListing $listing): void
     {
-        $version = (int) StockLevel::where('variant_id', $listing->variant_id)->value('version');
-        DB::update('update channel_listings set dirty_version = greatest(dirty_version, ?, 1), last_pushed_qty = null,
-            pushed_version = least(pushed_version, greatest(dirty_version, ?, 1) - 1) where id = ?', [$version, $version, $listing->id]);
-        $this->pushes->forVariant($listing->variant_id);
+        $this->pushes->force($listing->id);
     }
 
     private function listing(string $channelCode, string $externalId): ?ChannelListing

@@ -34,4 +34,17 @@ final class PushScheduler
 
         return $ids->count();
     }
+
+    /**
+     * Make listings owe a push even when stock has not changed (a channel edit to undo, a first connection),
+     * and skip the "channel already right" shortcut. Null: every listing.
+     */
+    public function force(?int $listingId = null): void
+    {
+        $sql = 'update channel_listings l join stock_levels s on s.variant_id = l.variant_id
+            set l.dirty_version = greatest(l.dirty_version, s.version, 1), l.last_pushed_qty = null,
+                l.pushed_version = least(l.pushed_version, greatest(l.dirty_version, s.version, 1) - 1)';
+        $listingId === null ? DB::update($sql) : DB::update($sql.' where l.id = ?', [$listingId]);
+        $listingId === null ? $this->owed(100000) : PushStock::dispatch($listingId);
+    }
 }
