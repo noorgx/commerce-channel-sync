@@ -6,10 +6,11 @@ use App\Domain\Channels\GatewayRegistry;
 use App\Domain\Channels\PushOutcome;
 use App\Domain\Channels\PushResult;
 use App\Domain\Inventory\Allocation;
-use App\Domain\Inventory\StockLedger;
 use App\Models\ChannelListing;
 use App\Models\StockLevel;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Redis;
 
 /**
  * Sends one listing its current sellable quantity. Reads the ledger at run time (so a queued job always sends the
@@ -19,7 +20,6 @@ final class StockPusher
 {
     public function __construct(
         private readonly GatewayRegistry $gateways,
-        private readonly StockLedger $ledger,
         private readonly SyncEvents $events,
     ) {}
 
@@ -41,15 +41,11 @@ final class StockPusher
         }
 
         $gateway = $this->gateways->for($listing->channel->code);
-        $key = "listing{$listing->id}-v{$version}";
-        $result = $gateway->setQuantity($listing, $quantity, $key);
+        $result = $gateway->setQuantity($listing, $quantity, self::key($listing, $version));
 
         if ($result->outcome === PushOutcome::Stale) {
-            $result = $this->resolveDrift($listing, $result, $quantity, $key);
-            $pending = 0;                                        // drift reset the pending delta: the channel value is known
-            if ($result === null) {
-                return;                                          // the ledger moved; its own push will follow
-            }
+            $result = $this->retryAgainstCurrent($listing, $result, $quantity, $version);
+            $pending = 0;                                        // the channel value is now known exactly
         }
 
         if ($result->outcome === PushOutcome::Rejected) {
@@ -63,26 +59,30 @@ final class StockPusher
         $this->markPushed($listing, $version, $quantity, $pending);
     }
 
-    /** Someone changed the quantity on the channel since our last push. Apply the channel's conflict rule. */
-    private function resolveDrift(ChannelListing $listing, PushResult $stale, int $quantity, string $key): ?PushResult
+    /**
+     * The channel value was not the one we expected (Shopify compare-and-swap). Its API gives no cause: most often an
+     * order placed there a moment ago whose webhook is still on its way. So it is never treated as a manual edit here:
+     * retry once against what the channel shows now, and count it. Manual edits are found from inventory events
+     * (ChannelInventoryEvents), where the cause can be judged.
+     */
+    private function retryAgainstCurrent(ChannelListing $listing, PushResult $stale, int $quantity, int $version): PushResult
     {
-        $channelQty = $stale->channelQuantity;
-        $expected = $listing->expectedChannelQty();
-        $this->events->record('drift', "{$listing->channel->name} shows {$channelQty}, expected {$expected}",
-            $listing->channel_id, $listing->variant_id, ['channel' => $channelQty, 'expected' => $expected]);
-        // The channel's value is now known exactly, so earlier order changes are already inside it.
-        $listing->update(['last_known_channel_qty' => $channelQty, 'pending_channel_delta' => 0]);
+        Log::info('sync.cas_retry', ['listing' => $listing->id, 'channel' => $stale->channelQuantity, 'expected' => $listing->expectedChannelQty()]);
+        Redis::incr('metrics:cas_retry:'.$listing->channel->code);
+        $listing->update(['last_known_channel_qty' => $stale->channelQuantity, 'pending_channel_delta' => 0]);
+        $fresh = $listing->fresh();
 
-        if ($listing->channel->conflict_rule === 'channel_adjusts_ledger' && $channelQty !== null && $expected !== null) {
-            $delta = $channelQty - $expected;
-            $onHand = StockLevel::findOrFail($listing->variant_id)->on_hand;
-            $this->ledger->setOnHand($listing->variant_id, max(0, $onHand + $delta), "channel:{$listing->channel->code}:{$listing->id}", 'channel_adjust');
+        return $this->gateways->for($listing->channel->code)->setQuantity($fresh, $quantity, self::key($fresh, $version));
+    }
 
-            return null;
-        }
-
-        // ledger_wins: compare against what the channel has now and put our value back, once.
-        return $this->gateways->for($listing->channel->code)->setQuantity($listing->fresh(), $quantity, $key.'-retry');
+    /**
+     * The key names the change: this listing, this stock version, replacing this channel value. A retry of the same
+     * request reuses it (the provider applies it once); a new attempt against a different channel value gets a new key,
+     * so a provider that replays cached answers per key cannot swallow it.
+     */
+    private static function key(ChannelListing $listing, int $version): string
+    {
+        return "listing{$listing->id}-v{$version}-from".($listing->expectedChannelQty() ?? 'none');
     }
 
     /** $accounted: the pending channel delta read before the push; orders that arrived during it stay pending. */

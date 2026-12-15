@@ -40,8 +40,8 @@ final class ChannelInventoryEvents
     }
 
     /**
-     * Shopify inventory_levels/update. It does not say why the level moved, so it only triggers a verifying push:
-     * the push's compare-and-swap measures the drift exactly.
+     * Shopify inventory_levels/update. It does not say why the level moved, and it may be older than our last push,
+     * so it only schedules a settled read of the live value (VerifyChannelLevel). Shopify edits are put back, never applied.
      *
      * @param  array<string, mixed>  $payload
      */
@@ -51,7 +51,8 @@ final class ChannelInventoryEvents
         if ($listing === null || (int) $payload['available'] === $listing->expectedChannelQty()) {
             return;                                          // our own push, or an order we already expect
         }
-        $this->owePush($listing);
+        // A snapshot that may be older than our last push: verify the live value once things settle.
+        \App\Jobs\VerifyChannelLevel::dispatch($listing->id)->delay(\App\Jobs\VerifyChannelLevel::SETTLE_SECONDS);
     }
 
     private function channelEdit(ChannelListing $listing, int $delta): void

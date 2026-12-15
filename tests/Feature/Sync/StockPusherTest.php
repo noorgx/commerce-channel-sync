@@ -46,7 +46,7 @@ it('pushes available minus the buffer, keyed by listing and stock version, and r
     app(StockPusher::class)->push($this->listing->id);
 
     $l = $this->listing->fresh();
-    expect($this->gateway->calls)->toBe([[15, "listing{$this->listing->id}-v4", 18]])   // 20 - 3 reserved - 2 buffer
+    expect($this->gateway->calls)->toBe([[15, "listing{$this->listing->id}-v4-from18", 18]])   // 20 - 3 reserved - 2 buffer; key names the value replaced
         ->and([$l->last_pushed_qty, $l->last_known_channel_qty, $l->pushed_version])->toBe([15, 15, 4]);
 });
 
@@ -64,24 +64,25 @@ it('skips the API call when the channel already shows the right number', functio
     expect($this->gateway->calls)->toBe([])->and($this->listing->fresh()->pushed_version)->toBe(4);
 });
 
-it('ledger wins: after a channel-side edit it records drift and puts the ledger value back', function () {
-    $this->gateway->answers = [PushResult::stale(9)];      // someone set 9 in Shopify admin
+it('a stale compare-and-swap is retried against the value the channel has now, and is not called drift', function () {
+    // Shopify lowers its stock as soon as an order is placed, before its order webhook reaches us: a stale CAS is
+    // usually an order in flight, not a person's edit. It is retried and counted, never logged as drift.
+    $this->gateway->answers = [PushResult::stale(9)];
     app(StockPusher::class)->push($this->listing->id);
 
     expect($this->gateway->calls)->toHaveCount(2)
         ->and($this->gateway->calls[1][2])->toBe(9)        // second try compares against the value Shopify has now
         ->and($this->listing->fresh()->last_known_channel_qty)->toBe(15)
-        ->and(DB::table('sync_events')->where('kind', 'drift')->count())->toBe(1);
+        ->and(DB::table('sync_events')->where('kind', 'drift')->count())->toBe(0);
 });
 
-it('channel adjusts ledger: the edit made on the channel moves warehouse stock by the same amount', function () {
+it('never moves warehouse stock from a stale compare-and-swap, whatever the channel rule', function () {
     $this->channel->update(['conflict_rule' => 'channel_adjusts_ledger']);
-    $this->listing->update(['last_pushed_qty' => 18]);
-    $this->gateway->answers = [PushResult::stale(13)];     // 5 units removed on the channel (damaged stock)
+    $this->gateway->answers = [PushResult::stale(13)];     // could be an order in flight: no cause is given
     app(StockPusher::class)->push($this->listing->id);
 
-    expect(StockLevel::find($this->variant->id)->on_hand)->toBe(15)
-        ->and(DB::table('stock_moves')->where('reason', 'channel_adjust')->value('delta_on_hand'))->toBe(-5);
+    expect(StockLevel::find($this->variant->id)->on_hand)->toBe(20)
+        ->and(DB::table('stock_moves')->where('reason', 'channel_adjust')->count())->toBe(0);
 });
 
 it('records a rejected push and does not retry the same version forever', function () {
@@ -100,3 +101,21 @@ it('never moves pushed_version backwards when an older job finishes last', funct
 
     expect($this->listing->fresh()->pushed_version)->toBe(10);
 });
+
+it('uses a new idempotency key for a new attempt at the same stock version, so a provider replay cannot swallow it', function () {
+    // A push at v4 went out earlier (key ...-v4-from18). Then someone edited the channel; the forced push at the
+    // same version must not reuse that key, or the provider returns the cached answer and changes nothing.
+    app(StockPusher::class)->push($this->listing->id);
+    $this->listing->update(['last_known_channel_qty' => 9, 'last_pushed_qty' => null, 'pushed_version' => 3]);
+    app(StockPusher::class)->push($this->listing->id);
+
+    expect(array_column($this->gateway->calls, 1))->toBe(["listing{$this->listing->id}-v4-from18", "listing{$this->listing->id}-v4-from9"]);
+});
+
+it('runs one push per listing at a time (a second worker waits instead of double counting)', function () {
+    $middleware = (new App\Jobs\PushStock($this->listing->id))->middleware();
+
+    expect($middleware[0])->toBeInstanceOf(Illuminate\Queue\Middleware\WithoutOverlapping::class)
+        ->and($middleware[0]->key)->toBe((string) $this->listing->id);
+});
+

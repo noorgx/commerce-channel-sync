@@ -98,9 +98,60 @@ it('treats a Shopify inventory webhook that matches what we expect as an echo', 
     expect($l->dirty_version)->toBe($l->pushed_version);
 });
 
-it('asks for a verifying push when a Shopify inventory webhook does not match', function () {
+it('schedules a settled verification when a Shopify inventory webhook does not match, instead of judging a snapshot', function () {
+    Illuminate\Support\Facades\Queue::fake();
     app(ChannelInventoryEvents::class)->shopifyLevelUpdated(['inventory_item_id' => 1, 'available' => 12]);
-    $l = $this->sListing->fresh();
 
-    expect($l->dirty_version)->toBeGreaterThan($l->pushed_version)->and($l->last_pushed_qty)->toBeNull();
+    Illuminate\Support\Facades\Queue::assertPushed(App\Jobs\VerifyChannelLevel::class, fn ($job) => $job->listingId === $this->sListing->id && $job->attempt === 1);
+    expect(DB::table('sync_events')->where('kind', 'drift')->count())->toBe(0);
+});
+
+describe('settled verification', function () {
+    beforeEach(function () {
+        Illuminate\Support\Facades\Queue::fake();
+        $this->live = new class implements ChannelGateway
+        {
+            public ?int $value = 20;
+
+            public function setQuantity(ChannelListing $l, int $q, string $k): PushResult { return PushResult::applied($q); }
+
+            public function currentQuantity(ChannelListing $l): ?int { return $this->value; }
+        };
+        app()->instance(GatewayRegistry::class, new GatewayRegistry(['shopify' => $this->live]));
+    });
+
+    it('does nothing when the live value matches once things settle (an order was in flight)', function () {
+        (new App\Jobs\VerifyChannelLevel($this->sListing->id, 1))->handle(app(GatewayRegistry::class), app(App\Domain\Sync\SyncEvents::class), app(App\Domain\Sync\PushScheduler::class));
+
+        expect(DB::table('sync_events')->count())->toBe(0);
+        Illuminate\Support\Facades\Queue::assertNothingPushed();
+    });
+
+    it('checks a first mismatch again before calling it drift', function () {
+        $this->live->value = 12;
+        (new App\Jobs\VerifyChannelLevel($this->sListing->id, 1))->handle(app(GatewayRegistry::class), app(App\Domain\Sync\SyncEvents::class), app(App\Domain\Sync\PushScheduler::class));
+
+        expect(DB::table('sync_events')->count())->toBe(0);
+        Illuminate\Support\Facades\Queue::assertPushed(App\Jobs\VerifyChannelLevel::class, fn ($j) => $j->attempt === 2);
+    });
+
+    it('records drift and puts the ledger value back when the mismatch persists', function () {
+        $this->live->value = 12;
+        (new App\Jobs\VerifyChannelLevel($this->sListing->id, 2))->handle(app(GatewayRegistry::class), app(App\Domain\Sync\SyncEvents::class), app(App\Domain\Sync\PushScheduler::class));
+
+        $l = $this->sListing->fresh();
+        expect(DB::table('sync_events')->where('kind', 'drift')->value('message'))->toBe('Shopify shows 12, expected 20')
+            ->and($l->last_known_channel_qty)->toBe(12)
+            ->and($l->dirty_version)->toBeGreaterThan($l->pushed_version)
+            ->and(StockLevel::find($this->variant->id)->on_hand)->toBe(20);   // Shopify edits are put back, never applied
+    });
+
+    it('waits while a push is still owed: that push reconciles with compare-and-swap', function () {
+        $this->live->value = 12;
+        $this->sListing->update(['dirty_version' => 3, 'pushed_version' => 2]);
+        (new App\Jobs\VerifyChannelLevel($this->sListing->id, 2))->handle(app(GatewayRegistry::class), app(App\Domain\Sync\SyncEvents::class), app(App\Domain\Sync\PushScheduler::class));
+
+        expect(DB::table('sync_events')->count())->toBe(0);
+        Illuminate\Support\Facades\Queue::assertPushed(App\Jobs\VerifyChannelLevel::class, fn ($j) => $j->attempt === 2);
+    });
 });

@@ -1,0 +1,16 @@
+# Build context: source only. Dependencies are installed in the image; host caches would leak dev packages.
+.git
+.env
+vendor
+node_modules
+sim/node_modules
+bootstrap/cache/*.php
+storage/logs/*
+storage/framework/cache/*
+storage/framework/sessions/*
+storage/framework/views/*
+public/storage
+tests
+docs
+loadtest
+.phpunit.cache

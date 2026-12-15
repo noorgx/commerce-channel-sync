@@ -65,9 +65,12 @@ function shopifyWebhook(topic, payload) {
   return deliver('/webhooks/shopify', body, { 'x-shopify-hmac-sha256': hmac, 'x-shopify-topic': topic, 'x-shopify-webhook-id': crypto.randomUUID(),
     'x-shopify-event-id': crypto.randomUUID(), 'x-shopify-shop-domain': 'demo.myshopify.com', 'x-shopify-api-version': '2026-10' });
 }
+// TikTok ids are int64 JSON numbers, larger than JavaScript can hold exactly (2^53). Ids are kept as strings and
+// written as bare digits, so the app receives the exact number TikTok would send.
+const int64 = (digits) => `__INT64__${digits}`;
 function tiktokWebhook(type, data) {
   const body = JSON.stringify({ type, tts_notification_id: String(++state.seq) + crypto.randomInt(1e6), shop_id: '7494049642642441621',
-    timestamp: Math.floor(Date.now() / 1000), data });
+    timestamp: Math.floor(Date.now() / 1000), data }).replace(/"__INT64__(\d+)"/g, '$1');
   const sig = crypto.createHmac('sha256', cfg.tiktok.appSecret).update(cfg.tiktok.appKey + body).digest('hex');
   return deliver('/webhooks/tiktok', body, { authorization: sig });
 }
@@ -234,7 +237,7 @@ app.post('/sim/orders', async (req) => {
     await shopifyWebhook('inventory_levels/update', { inventory_item_id: Number(extId.split('/').pop()), location_id: 1, available: item.available, updated_at: now.toISOString() });
   } else if (channel === 'tiktok') {
     state.orders.tiktok[id] = { id, status: 'AWAITING_SHIPMENT', update_time: Math.floor(now / 1000), line_items: Array.from({ length: quantity }, (_, i) => ({ id: `${id}-${i}`, sku_id: extId, seller_sku: sku })) };
-    await tiktokWebhook(71, { event_id: `ev-${id}`, sku_id: Number(extId), change_detail: [{ idempotency_key: `ch-${id}`, trigger_source: 'order_created', available_quantity_delta: -quantity }] });
+    await tiktokWebhook(71, { event_id: `ev-${id}`, sku_id: int64(extId), change_detail: [{ idempotency_key: `ch-${id}`, trigger_source: 'order_created', available_quantity_delta: -quantity }] });
     await tiktokWebhook(1, { order_id: id, order_status: 'AWAITING_SHIPMENT', is_on_hold_order: false, update_time: Math.floor(now / 1000) });
   } else {
     state.orders.amazon[id] = { orderId: id, createdTime: now.toISOString(), lastUpdatedTime: now.toISOString(), fulfillment: { fulfillmentStatus: 'UNSHIPPED', fulfilledBy: 'MERCHANT' },
@@ -250,7 +253,7 @@ app.post('/sim/adjust', async (req) => {
   const [extId, item] = found;
   item.available += delta;
   if (channel === 'shopify') await shopifyWebhook('inventory_levels/update', { inventory_item_id: Number(extId.split('/').pop()), location_id: 1, available: item.available, updated_at: new Date().toISOString() });
-  if (channel === 'tiktok') await tiktokWebhook(71, { event_id: `ev-adj-${++state.seq}`, sku_id: Number(extId), change_detail: [{ idempotency_key: `adj-${state.seq}`, trigger_source: 'manual_adjustment', available_quantity_delta: delta }] });
+  if (channel === 'tiktok') await tiktokWebhook(71, { event_id: `ev-adj-${++state.seq}`, sku_id: int64(extId), change_detail: [{ idempotency_key: `adj-${state.seq}`, trigger_source: 'manual_adjustment', available_quantity_delta: delta }] });
   return { ok: true, available: item.available };
 });
 app.get('/sim/state', async () => ({ stock: state.stock, stats: state.stats }));

@@ -7,6 +7,7 @@ use App\Domain\Sync\StockPusher;
 use Illuminate\Contracts\Queue\ShouldBeUniqueUntilProcessing;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Queue\Middleware\WithoutOverlapping;
 
 /**
  * Push one listing's current quantity to its channel. Unique until it starts: ten stock changes while one push waits
@@ -31,6 +32,17 @@ final class PushStock implements ShouldBeUniqueUntilProcessing, ShouldQueue
     public function uniqueId(): string
     {
         return (string) $this->listingId;
+    }
+
+    /**
+     * One push per listing at a time: two overlapping pushes would both subtract the same pending channel delta,
+     * and compare-and-swap needs one writer. A second worker waits a second and tries again.
+     *
+     * @return list<object>
+     */
+    public function middleware(): array
+    {
+        return [(new WithoutOverlapping((string) $this->listingId))->releaseAfter(1)->expireAfter(30)];
     }
 
     public function handle(StockPusher $pusher): void
