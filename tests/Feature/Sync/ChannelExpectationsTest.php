@@ -168,3 +168,14 @@ describe('settled verification', function () {
         Queue::assertPushed(VerifyChannelLevel::class, fn ($j) => $j->attempt === 2);
     });
 });
+
+it('a verification waiting on the rate limit does not use up its tries, but gives up after a deadline', function () {
+    // Found in the load run: the inbound workers allow 1 try, and each throttle release counted as one, so a
+    // verification during a busy minute died with MaxAttemptsExceeded.
+    $job = new VerifyChannelLevel(1);
+
+    expect($job->tries)->toBe(0)
+        ->and($job->maxExceptions)->toBe(3)
+        ->and($job->retryUntil()->greaterThan(now()->addMinutes(5)))->toBeTrue()
+        ->and($job->retryUntil()->lessThan(now()->addMinutes(31)))->toBeTrue();
+});

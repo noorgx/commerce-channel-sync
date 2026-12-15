@@ -26,9 +26,19 @@ final class VerifyChannelLevel implements ShouldBeUnique, ShouldQueue
 
     public int $uniqueFor = self::SETTLE_SECONDS;
 
+    public int $tries = 0;           // throttle releases do not count (the inbound workers allow 1 try)
+
+    public int $maxExceptions = 3;
+
     public function __construct(public readonly int $listingId, public readonly int $attempt = 1)
     {
         $this->onQueue('inbound');
+    }
+
+    /** A read that stays throttled this long is dropped: the next webhook or edit starts a new check. */
+    public function retryUntil(): \DateTimeInterface
+    {
+        return now()->addMinutes(15);
     }
 
     public function uniqueId(): string

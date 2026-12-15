@@ -42,7 +42,8 @@ services:
   scheduler:
     <<: *app
     command: ['php', 'artisan', 'schedule:work']
-    healthcheck: { disable: true }
+    # A real check, so `up --wait` has one: the app boots and the schedule loads.
+    healthcheck: { test: ['CMD', 'php', 'artisan', 'schedule:list'], interval: 30s, timeout: 10s }
 
   sim:
     build: ./sim
