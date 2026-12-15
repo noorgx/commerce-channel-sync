@@ -38,6 +38,7 @@ jobs:
           path: vendor
           key: vendor-${{ hashFiles('composer.lock') }}
       - run: composer install --no-interaction --prefer-dist
+      - run: cp .env.example .env
       - run: ./vendor/bin/pint --test
       - run: ./vendor/bin/phpstan analyse --no-progress --memory-limit=1G
       - name: Pest (unit, feature, Amazon contracts against the official models)
